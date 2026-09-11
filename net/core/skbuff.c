@@ -1444,6 +1444,7 @@ void kfree_skbmem(struct sk_buff *skb)
 
 	default: /* SKB_FCLONE_CLONE */
 		fclones = container_of(skb, struct sk_buff_fclones, skb2);
+		skbuff_debugobj_deactivate(skb);
 		break;
 	}
 	if (!refcount_dec_and_test(&fclones->fclone_ref))
@@ -2411,6 +2412,7 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 	if (skb->fclone == SKB_FCLONE_ORIG &&
 	    refcount_read(&fclones->fclone_ref) == 1) {
 		n = &fclones->skb2;
+		skbuff_debugobj_init_and_activate(n);
 		refcount_set(&fclones->fclone_ref, 2);
 		n->fclone = SKB_FCLONE_CLONE;
 	} else {
