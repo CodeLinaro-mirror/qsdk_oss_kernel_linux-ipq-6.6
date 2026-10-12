@@ -417,6 +417,16 @@ int inet_release(struct socket *sock)
 		if (!sk->sk_kern_sock)
 			BPF_CGROUP_RUN_PROG_INET_SOCK_RELEASE(sk);
 
+		if (sk->offload) {
+			int err, val = 0;
+			sockptr_t ptr;
+
+			ptr = KERNEL_SOCKPTR(&val);
+			err = sock_setsockopt(sock, SOL_SOCKET, SO_OFFLOAD, ptr, sizeof(val));
+			if (err)
+				pr_warn_ratelimited("%p:failed to disable socket offload: %d\n", sk, err);
+		}
+
 		/* Applications forget to leave groups before exiting */
 		ip_mc_drop_socket(sk);
 
