@@ -26,6 +26,12 @@
 #include "br_mcast_offload.h"
 #endif
 
+#ifdef CONFIG_IPQ_PON
+#include <linux/if_vlan.h>
+extern bool pon_iftrap_enable;
+extern int (*pon_iftrap_br_vlan_bypass)(struct sk_buff *skb) __rcu __read_mostly;
+#endif
+
 static int
 br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -119,9 +125,33 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 
 	brmctx = &p->br->multicast_ctx;
 	pmctx = &p->multicast_ctx;
+#ifdef CONFIG_IPQ_PON
+	/*
+	 * PON VLAN bypass: For VLAN-tagged packets on dev_rg_wan devices
+	 * whose destination MAC is NOT a local address of dev_rg_wan,
+	 * skip VLAN ingress filtering entirely. The packet keeps its
+	 * original VLAN tag unchanged; only the bridge processing path
+	 * changes to follow the untagged flow (vid=0 FDB lookup, flooding,
+	 * port policy) instead of VLAN-filtered forwarding.
+	 */
+	if (pon_iftrap_enable && skb_vlan_tag_present(skb)) {
+		int (*br_vlan_bypass_fn)(struct sk_buff *skb);
+
+		br_vlan_bypass_fn = rcu_dereference(pon_iftrap_br_vlan_bypass);
+		if (br_vlan_bypass_fn && br_vlan_bypass_fn(skb)) {
+			vlan = NULL;
+			goto skip_vlan_ingress;
+		}
+	}
+#endif
+
 	if (!br_allowed_ingress(p->br, nbp_vlan_group_rcu(p), skb, &vid,
 				&state, &vlan))
 		goto out;
+
+#ifdef CONFIG_IPQ_PON
+skip_vlan_ingress:
+#endif
 
 	if (p->flags & BR_PORT_LOCKED) {
 		struct net_bridge_fdb_entry *fdb_src =

@@ -2135,6 +2135,9 @@ EXPORT_SYMBOL_GPL(pon_iftrap_recv);
 
 int (*pon_iftrap_xmit)(void *app_data, struct sk_buff *skb) __rcu __read_mostly;
 EXPORT_SYMBOL_GPL(pon_iftrap_xmit);
+
+int (*pon_iftrap_br_vlan_bypass)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(pon_iftrap_br_vlan_bypass);
 #endif
 
 #ifdef CONFIG_NET_INGRESS
@@ -6178,6 +6181,29 @@ skip_classify:
 		goto drop;
 
 	if (skb_vlan_tag_present(skb)) {
+#ifdef CONFIG_IPQ_PON
+		/*
+		 * PON VLAN bypass: For VLAN-tagged packets on dev_rg_wan devices
+		 * whose dest MAC is NOT local, skip vlan_do_receive() so the
+		 * packet stays on the physical device (e.g. eth5) and reaches
+		 * the bridge rx_handler directly. Without this, vlan_do_receive()
+		 * would redirect the packet to a VLAN sub-interface (e.g. eth5.1306)
+		 * which is NOT a bridge member, causing the bridge to never see it.
+		 * The packet's VLAN tag in skb->vlan_tci is preserved unchanged.
+		 */
+		if (pon_iftrap_enable) {
+			int (*__br_vlan_bypass)(struct sk_buff *skb);
+
+			__br_vlan_bypass = rcu_dereference(pon_iftrap_br_vlan_bypass);
+			if (__br_vlan_bypass && __br_vlan_bypass(skb)) {
+				if (pt_prev) {
+					ret = deliver_skb(skb, pt_prev, orig_dev);
+					pt_prev = NULL;
+				}
+				goto skip_vlan_receive;
+			}
+		}
+#endif
 		if (pt_prev) {
 			ret = deliver_skb(skb, pt_prev, orig_dev);
 			pt_prev = NULL;
@@ -6187,6 +6213,9 @@ skip_classify:
 		else if (unlikely(!skb))
 			goto out;
 	}
+#ifdef CONFIG_IPQ_PON
+skip_vlan_receive:
+#endif
 
 	if (unlikely(!fast_tc_filter)) {
 		goto skip_fast_recv;
