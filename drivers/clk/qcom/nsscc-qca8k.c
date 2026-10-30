@@ -2198,7 +2198,7 @@ static int nss_cc_qca8k_probe(struct mdio_device *mdiodev)
 	if (IS_ERR(regmap))
 		return dev_err_probe(&mdiodev->dev, PTR_ERR(regmap), "Failed to init regmap\n");
 
-	return qcom_cc_really_probe(&mdiodev->dev, &nss_cc_qca8k_desc, regmap);
+	return qcom_cc_really_probe_multi(&mdiodev->dev, &nss_cc_qca8k_desc, regmap);
 }
 
 static const struct of_device_id nss_cc_qca8k_match_table[] = {
