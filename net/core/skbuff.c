@@ -106,6 +106,10 @@ struct kmem_cache *skb_data_cache_cp;
 #include "skbuff_debug.h"
 
 #if defined(CONFIG_SKB_RECYCLER)
+/*
+ * Case for 256M 32-bit build
+ * Assuming 256M 64-bit build is invalid
+ */
 #if (CONFIG_IPQ_MEM_PROFILE == 256) && (CONFIG_SKB_RECYCLE_SIZE != 1664)
 #define SKB_RECYCLE_SIZE	1856
 #else
@@ -144,7 +148,7 @@ unsigned int skb_recycle_size;
 #define __SKB_VAL_REDUCED	__SKB_VAL
 
 #else /* CONFIG_SKB_RECYCLE_SIZE != 1664 */
-#define __SKB_CACHE_REDUCED	__SKB_CACHE_SZ(1856)
+#define __SKB_CACHE_REDUCED	__SKB_CACHE_SZ(__SKB_VAL_REDUCED)
 #endif
 
 #else /* !CONFIG_SKB_RECYCLER */
@@ -751,6 +755,14 @@ static void *kmalloc_reserve(unsigned int *size, gfp_t flags, int node,
 
 	obj_size = SKB_HEAD_ALIGN(*size);
 	if (flags & __GFP_RECYCLER) {
+		/*
+		 * Crash if skb size > custom cache size
+		 * Else assign custom cache for skbs
+		 */
+		if (obj_size > SKB_DATA_CACHE_SIZE) {
+			pr_err("Requested size exceeds cache size, with __GFP_RECYCLER set.\n");
+			BUG();
+		}
 		obj = kmem_cache_alloc_node(skb_data_cache, flags | __GFP_NOMEMALLOC |	\
 					__GFP_NOWARN, node);
 		*size = SKB_DATA_CACHE_SIZE;
