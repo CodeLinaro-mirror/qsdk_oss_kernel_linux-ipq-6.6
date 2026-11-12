@@ -2114,20 +2114,15 @@ check_for_erased_page(struct qcom_nand_host *host, u8 *data_buf,
  * errors. this is equivalent to what 'ecc->correct()' would do.
  */
 static int parse_read_errors(struct qcom_nand_host *host, u8 *data_buf,
-			     u8 *oob_buf, int page)
+			     u8 *oob_buf, int page, struct read_stats *buf)
 {
 	struct nand_chip *chip = &host->chip;
-	struct qcom_nand_controller *nandc = get_qcom_nand_controller(chip);
 	struct mtd_info *mtd = nand_to_mtd(chip);
 	struct nand_ecc_ctrl *ecc = &chip->ecc;
 	unsigned int max_bitflips = 0, uncorrectable_cws = 0;
-	struct read_stats *buf;
 	bool flash_op_err = false, erased;
 	int i;
 	u8 *data_buf_start = data_buf, *oob_buf_start = oob_buf;
-
-	buf = (struct read_stats *)nandc->reg_read_buf;
-	nandc_read_buffer_sync(nandc, true);
 
 	for (i = 0; i < ecc->steps; i++, buf++) {
 		u32 flash, buffer, erased_cw;
@@ -2226,6 +2221,7 @@ static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
 	int i, ret;
 	__le32 *status_buf_start = nandc->status_buf;
 	__le32 *status_buf_cw = nandc->status_buf;
+	struct read_stats *stats;
 
 	config_nand_page_read(chip);
 
@@ -2296,10 +2292,16 @@ static int read_page_ecc(struct qcom_nand_host *host, u8 *data_buf,
 		dev_err(nandc->dev, "failure to read page/oob\n");
 		return ret;
 	}
-	if (nandc->props->qpic_v2 && nandc->props->page_scope)
-		memmove(nandc->reg_read_buf, status_buf_start, nandc->sts_buf_size);
+	if (nandc->props->qpic_v2 && nandc->props->page_scope) {
+		/* Status was DMAed into status_buf, which is CPU-owned now */
+		stats = (struct read_stats *)status_buf_start;
+	} else {
+		nandc_read_buffer_sync(nandc, true);
+		stats = (struct read_stats *)nandc->reg_read_buf;
+	}
 
-	return parse_read_errors(host, data_buf_start, oob_buf_start, page);
+	return parse_read_errors(host, data_buf_start, oob_buf_start, page,
+				 stats);
 }
 
 /*
