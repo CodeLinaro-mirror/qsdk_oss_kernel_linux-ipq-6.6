@@ -39,11 +39,13 @@ struct eud_chip {
 	struct device			*dev;
 	struct usb_role_switch		*role_sw;
 	void __iomem			*base;
+	void __iomem			*mode_mgr_base;
 	phys_addr_t			mode_mgr;
 	unsigned int			int_status;
 	int				irq;
 	bool				enabled;
 	bool				usb_attached;
+	bool				use_scm;
 	struct clk                      *eud_ahb2phy_clk;
 };
 
@@ -51,9 +53,13 @@ static int enable_eud(struct eud_chip *priv)
 {
 	int ret;
 
-	ret = qcom_scm_io_writel(priv->mode_mgr + EUD_REG_EUD_EN2, 1);
-	if (ret)
-		return ret;
+	if (priv->use_scm) {
+		ret = qcom_scm_io_writel(priv->mode_mgr + EUD_REG_EUD_EN2, 1);
+		if (ret)
+			return ret;
+	} else {
+		writel(1, priv->mode_mgr_base + EUD_REG_EUD_EN2);
+	}
 
 	writel(EUD_ENABLE, priv->base + EUD_REG_CSR_EUD_EN);
 	writel(EUD_INT_VBUS | EUD_INT_SAFE_MODE,
@@ -71,9 +77,13 @@ static int disable_eud(struct eud_chip *priv)
 {
 	int ret;
 
-	ret = qcom_scm_io_writel(priv->mode_mgr + EUD_REG_EUD_EN2, 0);
-	if (ret)
-		return ret;
+	if (priv->use_scm) {
+		ret = qcom_scm_io_writel(priv->mode_mgr + EUD_REG_EUD_EN2, 0);
+		if (ret)
+			return ret;
+	} else {
+		writel(0, priv->mode_mgr_base + EUD_REG_EUD_EN2);
+	}
 
 	writel(0, priv->base + EUD_REG_CSR_EUD_EN);
 	return 0;
@@ -230,6 +240,14 @@ static int eud_probe(struct platform_device *pdev)
 		return -ENODEV;
 	chip->mode_mgr = res->start;
 
+	chip->use_scm = !of_device_get_match_data(&pdev->dev);
+	if (!chip->use_scm) {
+		chip->mode_mgr_base = devm_ioremap(&pdev->dev, res->start,
+						    resource_size(res));
+		if (!chip->mode_mgr_base)
+			return -ENOMEM;
+	}
+
 	chip->eud_ahb2phy_clk = devm_clk_get_enabled(&pdev->dev,
 					     "eud_ahb2phy_clk");
 	if (IS_ERR(chip->eud_ahb2phy_clk)) {
@@ -265,7 +283,10 @@ static void eud_remove(struct platform_device *pdev)
 	disable_irq_wake(chip->irq);
 }
 
+static const unsigned int non_secure_write = 1;
+
 static const struct of_device_id eud_dt_match[] = {
+	{ .compatible = "qcom,ipq9574-eud", .data = &non_secure_write },
 	{ .compatible = "qcom,sc7280-eud" },
 	{ }
 };
