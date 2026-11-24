@@ -2573,6 +2573,7 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	unsigned int size = osize + nhead + ntail;
 	long off;
 	u8 *data;
+	u8 int_pri;
 	int i;
 
 	BUG_ON(nhead < 0);
@@ -2647,7 +2648,9 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	/* Clear the skb recycler flags here to make sure any skb whose size
 	 * has been expanded is not put back into recycler.
 	 */
+	int_pri = skb->int_pri;
 	skb_recycler_clear_flags(skb);
+	skb->int_pri = int_pri;
 	return 0;
 
 nofrags:
