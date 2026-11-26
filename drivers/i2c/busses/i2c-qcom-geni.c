@@ -809,6 +809,34 @@ err_tx:
 	return ret;
 }
 
+/*
+ * A warm reset resets the SoC but not the devices on the bus, and the first
+ * transfer issued after one always fails while every later one succeeds. The
+ * failing transfer is itself what puts the bus back in sync, so absorb it here
+ * with a throwaway transfer rather than leaving the first real caller to lose
+ * its data: a driver that reads an ID register once at probe would otherwise
+ * read nothing but the error value and never recognise its device.
+ *
+ * Read one byte from an address in the 0x7c-0x7f range, which I2C reserves and
+ * no device may claim, so nothing on the bus can be disturbed by it. Nobody
+ * answers, the master NAKs and ends the frame, and that is all this needs to
+ * do, so the result is ignored.
+ */
+#define RESYNC_XFER_ADDR	0x7f
+
+static void geni_i2c_resync_bus(struct geni_i2c_dev *gi2c)
+{
+	u8 buf;
+	struct i2c_msg msg = {
+		.addr = RESYNC_XFER_ADDR,
+		.flags = I2C_M_RD,
+		.len = sizeof(buf),
+		.buf = &buf,
+	};
+
+	i2c_transfer(&gi2c->adap, &msg, 1);
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
@@ -986,6 +1014,8 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	}
 
 	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
+
+	geni_i2c_resync_bus(gi2c);
 
 	return 0;
 
