@@ -1020,21 +1020,21 @@ static struct rx_defer {
 static int qcom_glink_rx_defer(struct qcom_glink *glink, size_t extra)
 {
 	struct glink_defer_cmd *dcmd;
+	size_t payload_len = ALIGN(extra, 8);
+	size_t msg_len = sizeof(struct glink_msg) + payload_len;
 
-	extra = ALIGN(extra, 8);
-
-	if (qcom_glink_rx_avail(glink) < sizeof(struct glink_msg) + extra) {
+	if (qcom_glink_rx_avail(glink) < msg_len) {
 		dev_dbg(glink->dev, "Insufficient data in rx fifo");
 		return -ENXIO;
 	}
 
-	dcmd = kzalloc(struct_size(dcmd, data, extra), GFP_ATOMIC);
+	dcmd = kzalloc(struct_size(dcmd, data, payload_len), GFP_ATOMIC);
 	if (!dcmd)
 		return -ENOMEM;
 
 	INIT_LIST_HEAD(&dcmd->node);
 
-	qcom_glink_rx_peek(glink, &dcmd->msg, 0, sizeof(dcmd->msg) + extra);
+	qcom_glink_rx_peek(glink, &dcmd->msg, 0, msg_len);
 
 	/*
 	 * For OPEN commands, the remote-supplied channel name must be
@@ -1044,18 +1044,19 @@ static int qcom_glink_rx_defer(struct qcom_glink *glink, size_t extra)
 	 * Without this check, strcmp() and kstrdup() in qcom_glink_rx_open()
 	 * walk past the end of the dcmd allocation into the adjacent slab
 	 * object (heap disclosure / kernel fault on unmapped boundary).
-	 * Advance the FIFO before returning so the interrupt handler does
-	 * not re-process the same malformed message.
+	 * Drop a malformed OPEN and continue draining the FIFO. Returning an
+	 * error after advancing would strand any messages queued behind it
+	 * until the remote generates another interrupt.
 	 */
 	if (le16_to_cpu(dcmd->msg.cmd) == GLINK_CMD_OPEN) {
 		if (extra == 0 || extra > GLINK_NAME_SIZE ||
 		    !memchr(dcmd->msg.data, '\0', extra)) {
-			dev_err(glink->dev,
-				"OPEN channel name invalid (len=%zu)\n", extra);
+			dev_err_ratelimited(glink->dev,
+					    "OPEN channel name invalid (len=%zu)\n",
+					    extra);
 			kfree(dcmd);
-			qcom_glink_rx_advance(glink,
-					      ALIGN(sizeof(struct glink_msg) + extra, 8));
-			return -EINVAL;
+			qcom_glink_rx_advance(glink, msg_len);
+			return 0;
 		}
 	}
 
@@ -1090,7 +1091,7 @@ static int qcom_glink_rx_defer(struct qcom_glink *glink, size_t extra)
 	log_kernel_ts(glinkwork_schedule, glinkwork_sche_index);
 	glinkwork_sche_index &= (RPMLOG_SIZE - 1);
 
-	qcom_glink_rx_advance(glink, sizeof(dcmd->msg) + extra);
+	qcom_glink_rx_advance(glink, msg_len);
 
 	return 0;
 }
